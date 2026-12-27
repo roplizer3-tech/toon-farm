@@ -1,0 +1,118 @@
+name: film
+
+on:
+  workflow_dispatch:
+    inputs:
+      total_frames:
+        description: "Frames in the finished film"
+        default: "1440"
+      fps:
+        description: "Frames per second"
+        default: "24"
+      shards:
+        description: "Parallel render jobs"
+        default: "8"
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.split.outputs.shards }}
+    steps:
+      - id: split
+        run: |
+          python3 - "${{ inputs.total_frames }}" "${{ inputs.shards }}" <<'PY' >> "$GITHUB_OUTPUT"
+          import json, sys
+          total, n = int(sys.argv[1]), int(sys.argv[2])
+          n = max(1, min(n, total))
+          base, extra = divmod(total, n)
+          out, cur = [], 1
+          for i in range(n):
+              size = base + (1 if i < extra else 0)
+              out.append({"index": i, "start": cur, "end": cur + size - 1})
+              cur += size
+          print("shards=" + json.dumps(out, separators=(",", ":")))
+          PY
+          echo "shards: ${{ steps.split.outputs.shards }}"
+
+  render:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install renderer
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-cairo python3-pil ffmpeg time
+          python3 -c "import cairo, PIL; print('cairo', cairo.version)"
+
+      - name: Fetch art assets (private)
+        run: |
+          git clone --depth 1 \
+            "https://x-access-token:${{ secrets.ASSETS_TOKEN }}@github.com/roplizer3-tech/toon-assets.git" \
+            assets_repo
+          ls -l assets_repo/assets | head
+
+      - name: Build the cutout rig
+        run: |
+          python3 scripts/film/cutout.py assets_repo/assets/sayed_ref.png parts
+
+      - name: Render shard ${{ matrix.shard.index }}
+        run: |
+          START=$(date +%s.%N)
+          /usr/bin/time -f "PEAK_RSS_KB %M" -o /tmp/t.txt \
+            python3 scripts/film/film.py \
+              --parts parts \
+              --assets assets_repo/assets \
+              --out frames \
+              --start ${{ matrix.shard.start }} \
+              --end ${{ matrix.shard.end }} \
+              --fps ${{ inputs.fps }} \
+              --total ${{ inputs.total_frames }}
+          END=$(date +%s.%N)
+          cat /tmp/t.txt
+          awk -v s="$START" -v e="$END" 'BEGIN{printf "SHARD_WALL_SECONDS %.2f\n", e-s}'
+          echo "FRAMES_WRITTEN $(ls frames | wc -l)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frames-${{ matrix.shard.index }}
+          path: frames/
+          retention-days: 1
+          if-no-files-found: error
+
+  assemble:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: frames-*
+          merge-multiple: true
+          path: frames
+
+      - name: Encode the film
+        run: |
+          echo "frames: $(ls frames | wc -l)"
+          START=$(date +%s.%N)
+          ffmpeg -y -framerate ${{ inputs.fps }} -i frames/f_%04d.png \
+            -c:v libx264 -pix_fmt yuv420p -crf 18 -preset veryfast film.mp4
+          END=$(date +%s.%N)
+          awk -v s="$START" -v e="$END" 'BEGIN{printf "ENCODE_SECONDS %.2f\n", e-s}'
+          ls -lh film.mp4
+          ffprobe -v error -show_entries format=duration,size -of default=nw=1 film.mp4
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: film
+          path: film.mp4
+          retention-days: 3
