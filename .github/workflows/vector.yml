@@ -39,7 +39,7 @@ jobs:
       - name: Install renderers
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq librsvg2-bin python3-cairosvg python3-cairo time
+          sudo apt-get install -y -qq librsvg2-bin python3-cairosvg python3-cairo time ffmpeg
           rsvg-convert --version
           python3 -c "import cairo; print('pycairo', cairo.version)"
           python3 -c "import cairosvg; print('cairosvg', cairosvg.__version__)"
