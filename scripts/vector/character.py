@@ -81,13 +81,13 @@ def svg_frame(w, h, frame, fps):
 
     for side, ang in ((1, swing), (-1, -swing)):
         p.append(limb(cx + side * body_w * 0.26, hip, ang, leg_len, lw * 2.2, PANTS, SHOE))
-    for side, ang in ((1, -swing), (-1, swing)):
-        p.append(limb(cx + side * body_w * 0.52, shoulder + body_h * 0.16, ang,
-                      arm_len, lw * 1.9, SHIRT))
     p.append('<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="%.1f" '
              'fill="%s" stroke="%s" stroke-width="%.1f"/>'
              % (cx - body_w / 2, shoulder, body_w, body_h, body_w * 0.45,
                 SHIRT, STROKE, lw))
+    for side, ang in ((1, -swing), (-1, swing)):
+        p.append(limb(cx + side * body_w * 0.52, shoulder + body_h * 0.16, ang,
+                      arm_len, lw * 1.9, SHIRT))
     p.append('<circle cx="%.1f" cy="%.1f" r="%.1f" fill="%s" stroke="%s" '
              'stroke-width="%.1f"/>' % (cx, head_cy, head_r, SKIN, STROKE, lw))
     for side in (-1, 1):
@@ -138,16 +138,16 @@ def draw_cairo(ctx, w, h, frame, fps):
     swing = g["swing"]
     for side, ang in ((1, swing), (-1, -swing)):
         limb(cx + side * body_w * 0.26, hip, ang, leg_len, lw * 2.2, PANTS, SHOE)
-    for side, ang in ((1, -swing), (-1, swing)):
-        limb(cx + side * body_w * 0.52, shoulder + body_h * 0.16, ang,
-             arm_len, lw * 1.9, SHIRT)
-
     ctx.rectangle(cx - body_w / 2, shoulder, body_w, body_h)
     ctx.set_source_rgb(*rgb(SHIRT)[:3])
     ctx.fill_preserve()
     ctx.set_source_rgb(*rgb(STROKE)[:3])
     ctx.set_line_width(lw)
     ctx.stroke()
+
+    for side, ang in ((1, -swing), (-1, swing)):
+        limb(cx + side * body_w * 0.52, shoulder + body_h * 0.16, ang,
+             arm_len, lw * 1.9, SHIRT)
 
     ctx.arc(cx, head_cy, head_r, 0, 2 * math.pi)
     ctx.set_source_rgb(*rgb(SKIN)[:3])
