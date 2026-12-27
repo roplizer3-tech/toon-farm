@@ -15,6 +15,7 @@ import os
 import cairo
 
 W, H = 1080, 1920
+RIG = None
 FADE = 4                      # frames of cross-fade between poses
 
 
@@ -48,6 +49,39 @@ class Sheet:
         return self.sprites.get(key) or self.sprites.get("%s_closed" % pose)
 
 
+class Legs:
+    """Robe body plus two legs, from the walk pose."""
+
+    def __init__(self, legdir):
+        meta = json.load(open(os.path.join(legdir, "legs.json")))
+        self.meta = meta
+        self.body = cairo.ImageSurface.create_from_png(os.path.join(legdir, "walk_body.png"))
+        self.leg_l = cairo.ImageSurface.create_from_png(os.path.join(legdir, "walk_leg_l.png"))
+        self.leg_r = cairo.ImageSurface.create_from_png(os.path.join(legdir, "walk_leg_r.png"))
+
+    def draw(self, ctx, cx, ground_y, height, t, stride_hz=1.0):
+        full_h = self.meta["size"][1]
+        scale = height / float(full_h)
+        hem = self.meta["hem"]
+        phase = 2 * math.pi * stride_hz * t
+        lift_l = max(0.0, math.sin(phase)) * 0.045 * full_h
+        lift_r = max(0.0, math.sin(phase + math.pi)) * 0.045 * full_h
+
+        def blit(surf, dx, dy, angle):
+            ctx.save()
+            ctx.translate(cx + dx * scale, ground_y + dy * scale)
+            ctx.rotate(angle)
+            ctx.scale(scale, scale)
+            ctx.set_source_surface(surf, -surf.get_width() / 2.0, -surf.get_height())
+            ctx.paint()
+            ctx.restore()
+
+        # legs first so the robe hem covers their tops
+        blit(self.leg_l, -(self.leg_l.get_width() / 2.0) - 2, -lift_l, -0.10 * math.sin(phase))
+        blit(self.leg_r, (self.leg_r.get_width() / 2.0) + 2, -lift_r, 0.10 * math.sin(phase + math.pi))
+        blit(self.body, 0, 0, 0)
+
+
 SHOTS = [
     # 0-4s: wide, dawn street, standing then talking
     {"bg": "day", "t0": 0.0, "t1": 4.0,
@@ -61,6 +95,10 @@ SHOTS = [
      "char_h": (0.58, 0.64),
      "poses": [(4.0, 5.2, "point", False), (5.2, 6.4, "talk", True),
                (6.4, 8.0, "surprise", False)]},
+    # walking shot: the leg rig carries the step
+    {"bg": "day", "t0": 12.0, "t1": 16.0, "walk": True,
+     "cam": (1.08, 1.12), "cx": (-60, 40), "char_x": (0.30, 0.70),
+     "char_h": (0.52, 0.52), "poses": [(12.0, 16.0, "walk", False)]},
     # 8-12s: cut to night, lean in, listening
     {"bg": "night", "t0": 8.0, "t1": 12.0,
      "cam": (1.20, 1.12), "cx": (-50, 30), "char_x": (0.62, 0.56),
@@ -153,12 +191,16 @@ def frame(ctx, sheet, bg_day, bg_night, n, fps):
             prev_sprite = sheet.get(prev[2], mouth if prev[3] else False)
             draw_sprite(ctx, prev_sprite, char_x, H * 0.905 + bob, char_h,
                         angle=-sway, alpha=1.0 - alpha)
-    draw_sprite(ctx, sprite, char_x, H * 0.905 + bob, char_h, angle=sway, alpha=alpha)
+    if shot.get("walk"):
+        RIG.draw(ctx, char_x, H * 0.905 + bob, char_h, t)
+    else:
+        draw_sprite(ctx, sprite, char_x, H * 0.905 + bob, char_h, angle=sway, alpha=alpha)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--poses", default="poses")
+    ap.add_argument("--legs", default="legs")
     ap.add_argument("--assets", default="assets")
     ap.add_argument("--out", default="frames")
     ap.add_argument("--start", type=int, default=1)
@@ -168,6 +210,8 @@ def main():
 
     os.makedirs(a.out, exist_ok=True)
     sheet = Sheet(a.poses, "sayed")
+    global RIG
+    RIG = Legs(a.legs)
     bg_day = cairo.ImageSurface.create_from_png(os.path.join(a.assets, "loc_street_dawn.png"))
     bg_night = cairo.ImageSurface.create_from_png(os.path.join(a.assets, "loc_street_night.png"))
 
