@@ -69,4 +69,5 @@ def main():
           % (a.method, count, elapsed, elapsed / count))
 
 
-main()
+if __name__ == "__main__":
+    main()
