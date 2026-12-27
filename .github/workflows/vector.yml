@@ -1,0 +1,96 @@
+name: vector
+
+on:
+  workflow_dispatch:
+    inputs:
+      start_frame:
+        description: "First frame"
+        default: "1"
+      end_frame:
+        description: "Last frame"
+        default: "240"
+      resolution:
+        description: "WIDTHxHEIGHT (e.g. 1080x1920)"
+        default: "1080x1920"
+      fps:
+        description: "Frames per second"
+        default: "24"
+      method:
+        description: "Renderer: cairo | cairosvg | rsvg"
+        default: "cairo"
+      bench_frames:
+        description: "Frames per method for the comparison bench (0 = skip)"
+        default: "30"
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Runner info
+        run: |
+          nproc
+          free -h
+          df -h /
+          lscpu | sed -n '1,14p'
+
+      - name: Install renderers
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq librsvg2-bin python3-cairosvg python3-cairo time
+          rsvg-convert --version
+          python3 -c "import cairo; print('pycairo', cairo.version)"
+          python3 -c "import cairosvg; print('cairosvg', cairosvg.__version__)"
+          ffmpeg -version | head -1
+
+      - name: Compare renderers
+        if: ${{ inputs.bench_frames != '0' }}
+        run: |
+          /usr/bin/time -f "BENCH_PEAK_RSS_KB %M" -o /tmp/bench_time.txt \
+            python3 scripts/vector/bench_render.py \
+              --frames ${{ inputs.bench_frames }} \
+              --res ${{ inputs.resolution }} \
+              --fps ${{ inputs.fps }} \
+              --methods cairo,cairosvg,rsvg
+          cat /tmp/bench_time.txt
+
+      - name: Render frames
+        run: |
+          START=$(date +%s.%N)
+          /usr/bin/time -f "RENDER_PEAK_RSS_KB %M" -o /tmp/render_time.txt \
+            python3 scripts/vector/render_frames.py \
+              --method ${{ inputs.method }} \
+              --start ${{ inputs.start_frame }} \
+              --end ${{ inputs.end_frame }} \
+              --res ${{ inputs.resolution }} \
+              --fps ${{ inputs.fps }} \
+              --out frames
+          END=$(date +%s.%N)
+          cat /tmp/render_time.txt
+          awk -v s="$START" -v e="$END" -v a="${{ inputs.start_frame }}" -v b="${{ inputs.end_frame }}" \
+            'BEGIN{printf "RENDER_WALL_SECONDS %.2f FRAMES %d PER_FRAME %.4f\n", e-s, b-a+1, (e-s)/(b-a+1)}'
+          echo "FRAMES_WRITTEN $(ls frames | wc -l)"
+          du -sh frames
+
+      - name: Encode MP4
+        run: |
+          START=$(date +%s.%N)
+          ffmpeg -y -framerate ${{ inputs.fps }} -i frames/f_%04d.png \
+            -c:v libx264 -pix_fmt yuv420p -crf 18 -preset veryfast toon.mp4
+          END=$(date +%s.%N)
+          awk -v s="$START" -v e="$END" 'BEGIN{printf "ENCODE_SECONDS %.2f\n", e-s}'
+          ls -lh toon.mp4
+          ffprobe -v error -show_entries format=duration,size -of default=nw=1 toon.mp4
+
+      - name: Upload the MP4
+        uses: actions/upload-artifact@v4
+        with:
+          name: mp4
+          path: |
+            toon.mp4
+            frames/f_0001.png
+            frames/f_0120.png
+          retention-days: 3
+          if-no-files-found: error
