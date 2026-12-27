@@ -1,9 +1,8 @@
-"""DRAFT: split the walking pose into robe and two legs so the walk can be animated.
+"""Split the walking pose into robe and two legs so the walk can be animated.
 
-Status: the hem cut at 81.5% is right, but the left/right split still fails on the
-supplied walk pose (the legs touch, so the column-gap search finds nothing).
-Next: split the lower band by the alpha valley between the sandals, or cut the
-legs by hand once and store the boxes in the rig json.
+The hem cut sits at 81.5% of the sprite height on the supplied walk pose. The
+two legs touch there, so the left/right split uses the thinnest column of the
+silhouette between them instead of an empty gap.
 
 The walk sprite already shows the legs below the hem. We find the hem line from
 the silhouette width, cut the sprite there, then split the lower band into the
@@ -35,26 +34,16 @@ def split(walk_path, outdir):
     body = img.crop((0, 0, w, hem))
     lower = img.crop((0, hem, w, h))
 
-    # split the lower band at the widest vertical gap between the two legs
+    # Split the lower band where the silhouette is thinnest between the legs.
+    # The two legs touch on this pose, so there is no empty column; the thinnest
+    # column is the seam between them.
     a = lower.split()[-1]
     px = a.load()
     lw, lh = a.size
     cols = [sum(1 for y in range(lh) if px[x, y] > 40) for x in range(lw)]
     mid_lo, mid_hi = int(lw * 0.30), int(lw * 0.70)
-    gap_start = gap_end = None
-    best = 0
-    run = None
-    for x in range(mid_lo, mid_hi):
-        if cols[x] == 0:
-            if run is None:
-                run = x
-        else:
-            if run is not None and x - run > best:
-                best = x - run
-                gap_start, gap_end = run, x
-            run = None
-    if gap_start is None:
-        gap_start = gap_end = lw // 2
+    gap_start = min(range(mid_lo, mid_hi), key=lambda x: cols[x])
+    gap_end = gap_start
 
     leg_l = lower.crop((0, 0, gap_start, lh))
     leg_r = lower.crop((gap_end, 0, lw, lh))
